@@ -74,7 +74,7 @@
 
       <div class="progress-block">
         <div class="progress-row">
-          <span id="phaseText">핸들을 똑바로 펴고, 휴대폰은 거치대에 꽂은 채로 측정을 시작하세요.</span>
+          <span id="phaseText">핸들은 보정할 때와 같은 상태로 두고, 휴대폰은 거치대에 꽂은 채로 측정을 시작하세요.</span>
         </div>
         <div class="meter" aria-hidden="true"><div class="meter-fill" id="stillFill"></div></div>
         <div class="progress-row small muted">
@@ -131,7 +131,7 @@
         <p class="lead">거치대에 꽂힌 휴대폰이 차체와 어떤 각도로 붙어 있는지 기준 자세 한 번으로 잡습니다. 거치대 각도를 바꾸거나 휴대폰을 다시 꽂으면 다시 하세요.</p>
         <ol class="steps">
           <li><p>평평한 바닥에 킥보드를 스탠드로 세웁니다.</p></li>
-          <li><p>핸들을 똑바로 펴서 앞바퀴가 정면을 보게 합니다. 꺾인 채로 재면 통과 구간 전체가 틀어집니다.</p></li>
+          <li><p>핸들은 평소 세워 둘 때처럼 둡니다. 꺾어 둘 거면 멈출 때까지 끝까지 꺾어야 매번 같은 자세가 나옵니다. 반납 측정 때도 여기서 둔 상태와 같아야 합니다.</p></li>
           <li>
             <p>휴대폰을 화면이 나를 보게, 한 변이 핸들과 나란하게 거치대에 꽂고 손을 뗀 다음 누르세요.</p>
             <button class="btn btn-primary" id="btnCalMount" type="button">기준 자세 저장</button>
@@ -179,7 +179,7 @@
           <button class="btn btn-ghost" id="btnDrawCancel" type="button" hidden>취소</button>
         </div>
         <div class="tool-row">
-          <label class="field field-inline"><span>한 변</span><input type="number" id="squareSide" value="10" min="1" step="1" inputmode="decimal" /><span>m</span></label>
+          <label class="field field-inline"><span>한 변</span><input type="number" id="squareSide" value="50" min="1" step="1" inputmode="decimal" /><span>m</span></label>
           <button class="btn" id="btnSquare" type="button">현재 위치에 정사각형 추가</button>
         </div>
         <label class="check-row"><input type="checkbox" id="showLogs" /> 측정 기록을 지도에 표시</label>
@@ -188,6 +188,7 @@
         <div class="tool-row">
           <button class="btn btn-ghost" id="btnZonesExport" type="button">GeoJSON 내보내기</button>
           <label class="btn btn-ghost file-btn">GeoJSON 가져오기<input type="file" id="zonesImport" accept=".geojson,.json,application/geo+json,application/json" /></label>
+          <button class="btn btn-ghost" id="btnZonesPreset" type="button">기본 구역 다시 불러오기</button>
         </div>
       </div>
     </section>
