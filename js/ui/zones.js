@@ -6,6 +6,9 @@ const COLOR = { allowed: "#1B7F45", forbidden: "#BF2E25" };
 const DECISION_COLOR = { returnWithoutPhoto: "#1B7F45", requirePhoto: "#A86A00", reject: "#BF2E25" };
 const KIND_TEXT = { allowed: "허용 구역", forbidden: "금지 구역" };
 const DEFAULT_CENTER = [37.4505, 126.6537]; // 위치를 아직 못 받았을 때만 쓰는 시작점
+// 저장소에 같이 올리는 기본 구역. 구역은 기기마다 localStorage에 따로 있어서,
+// 이 파일이 있어야 다른 휴대폰에서 열어도 같은 구역으로 시연할 수 있다
+const PRESET_URL = "data/zones.geojson";
 
 export function polygonArea(poly) {
   if (poly.length < 3) return 0;
@@ -63,6 +66,19 @@ export function initZones(ctx) {
     store.saveZones(ctx.state.zones);
     ctx.emit("zones-changed");
   };
+
+  /** 기본 구역 파일을 읽어 기존 기본 구역만 갈아 끼운다. 사용자가 현장에서 만든 구역은 그대로 둔다 */
+  async function loadPreset() {
+    // GitHub Pages는 10분쯤 캐시해서, 파일을 막 올렸을 때도 새 내용을 받게 재검증을 강제한다
+    const res = await fetch(PRESET_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const added = zonesFromGeoJSON(await res.json()).map((z) => ({ ...z, preset: true }));
+    if (!added.length) return 0;
+    ctx.state.zones = [...ctx.state.zones.filter((z) => !z.preset), ...added];
+    save();
+    renderZones();
+    return added.length;
+  }
 
   function ensureMap() {
     if (map || typeof L === "undefined") return;
@@ -128,7 +144,7 @@ export function initZones(ctx) {
       ...ctx.state.zones.map((z, i) =>
         h("li", {},
           h("span", { class: "swatch", style: `background:${COLOR[z.kind]}` }),
-          h("span", { class: "grow" }, `${z.name || `${KIND_TEXT[z.kind]} ${i + 1}`}`, h("br"), h("small", { class: "muted" }, `${fmt(polygonArea(z.polygon), 0)} m², 꼭짓점 ${z.polygon.length}개`)),
+          h("span", { class: "grow" }, `${z.name || `${KIND_TEXT[z.kind]} ${i + 1}`}`, h("br"), h("small", { class: "muted" }, `${fmt(polygonArea(z.polygon), 0)} m², 꼭짓점 ${z.polygon.length}개${z.preset ? ", 기본 구역 파일" : ""}`)),
           h("button", { class: "btn btn-small", type: "button", onclick: () => focusZone(z) }, "보기"),
           h("button", { class: "btn btn-small btn-ghost btn-danger", type: "button", onclick: () => removeZone(z.id) }, "삭제"),
         ),
@@ -216,7 +232,11 @@ export function initZones(ctx) {
     const side = Number($("#squareSide").value);
     if (!(side > 0)) return toast("한 변 길이를 m 단위 양수로 넣으세요.");
     const recent = ctx.location.recent(ctx.state.cfg.locationWindow);
-    if (!recent.length) return toast("최근 위치가 없습니다. 센서를 켜고 GPS가 잡힐 때까지 기다리세요.", 4000);
+    if (!recent.length) {
+      // 가만히 서 있으면 iOS가 위치를 잘 안 보내 준다. 하나 요청해 두고 다시 누르게 한다
+      ctx.location.requestFresh();
+      return toast("최근 위치가 없어 새로 받는 중입니다. 2~3초 뒤 다시 누르세요. 센서를 아직 안 켰다면 위쪽 센서 켜기를 먼저 누르세요.", 4500);
+    }
     // fix 하나보다 최근 여러 개의 가중평균이 덜 튄다
     const center = estimatePosition(recent, ctx.state.cfg.accuracyModel).center;
     ctx.state.zones.push({ id: newId(), kind, name: "", polygon: squareAround(center, side) });
@@ -247,10 +267,25 @@ export function initZones(ctx) {
     }
   });
 
+  $("#btnZonesPreset").addEventListener("click", async () => {
+    try {
+      const n = await loadPreset();
+      toast(n ? `기본 구역 ${n}개를 불러왔습니다. 직접 만든 구역은 그대로 둡니다.` : "기본 구역 파일(data/zones.geojson)이 비어 있습니다.", 4000);
+    } catch {
+      toast("기본 구역 파일을 받지 못했습니다. 인터넷 연결과 data/zones.geojson 업로드 여부를 확인하세요.", 4500);
+    }
+  });
+
   $("#showLogs").addEventListener("change", renderLogs);
   ctx.on("logs-changed", renderLogs);
 
   renderZones();
+  // 처음 여는 기기면 기본 구역을 자동으로 넣는다. 한 번 저장된 뒤에는 사용자가 지운 구역을 되살리지 않는다
+  if (!store.hasStoredZones()) {
+    loadPreset()
+      .then((n) => n && toast(`기본 주차구역 ${n}개를 불러왔습니다.`))
+      .catch(() => { /* 파일이 없거나 오프라인이면 빈 구역으로 시작 */ });
+  }
 
   return () => {
     ensureMap();

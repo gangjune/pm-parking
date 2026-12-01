@@ -1,7 +1,7 @@
 import { G0, rad2deg } from "../core/math.js";
 import { deg2rad } from "../core/math.js";
 import { phoneTilt, biasFromReversal, scooterPose, mountFrameFrom, DECK_FRAME } from "../core/tilt.js";
-import { applyReference, defaultConfig } from "../core/config.js";
+import { applyReference, defaultConfig, referenceProblem } from "../core/config.js";
 import { trailingStillWindow, windowDuration } from "../core/stillness.js";
 import { toJudgeSamples, inferSignFaceUp, inferSignMount } from "../sensors/motion.js";
 import * as store from "../storage.js";
@@ -146,8 +146,9 @@ export function initCalib(ctx) {
       return;
     }
     const phi = scooterPose(res.tilt, ctx.bias(), ctx.state.cfg.kickstandSide).lean;
-    if (phi <= 0) {
-      $("#calRefText").textContent = `기준 θ가 ${fmt(rad2deg(phi), 1)}°로 나왔습니다. 스탠드 방향 설정(설정 탭)이 맞는지, 킥보드를 스탠드로 세웠는지 확인하세요.`;
+    const problem = referenceProblem(phi, "deck");
+    if (problem) {
+      $("#calRefText").textContent = problem;
       return;
     }
     const cfg = applyReference(ctx.state.cfg, phi);
@@ -173,12 +174,9 @@ export function initCalib(ctx) {
       return;
     }
     const phi = scooterPose(tilt, { roll: 0, pitch: 0 }, ctx.state.cfg.kickstandSide).lean;
-    if (phi <= 0) {
-      textEl.textContent = `기준 θ가 ${fmt(rad2deg(phi), 1)}°로 나왔습니다. 스탠드 방향 설정(설정 탭)이 맞는지, 킥보드를 스탠드로 세웠는지 확인하세요.`;
-      return;
-    }
-    if (phi > MOUNT_MAX_REF) {
-      textEl.textContent = `기준 θ가 ${fmt(rad2deg(phi), 1)}°로 너무 큽니다. 휴대폰 한 변이 핸들과 나란하게 꽂혔는지, 핸들을 폈는지 확인하세요.`;
+    const problem = referenceProblem(phi, "handlebar", MOUNT_MAX_REF);
+    if (problem) {
+      textEl.textContent = problem;
       return;
     }
     const cfg = applyReference({ ...ctx.state.cfg, mountFrame: { ...frame, at: Date.now() } }, phi);

@@ -7,6 +7,7 @@ import { unlockAudio, playResult } from "./sound.js";
 import { $, h, fmt, sleep, toast, DECISION_TEXT, CHECK_TEXT, STATUS_MARK } from "./util.js";
 
 const RAW_KEEP_SECONDS = 5;
+const FRESH_INTERVAL = 2; // s. 위치가 모자랄 때 새 위치를 다시 요청하는 간격. 응답은 보통 1초 안팎
 const PHOTO_MAX_PX = 480; // 기록에 같이 저장하므로 작게. 480px JPEG는 보통 30~60 KB
 const PREVIEW_TITLE = ["이대로 두면 사진 없이 반납돼요", "이대로 두면 사진이 필요해요", "이대로 두면 다시 세워야 해요"];
 
@@ -123,6 +124,9 @@ export function initCheck(ctx) {
 
     const t0 = performance.now() / 1000;
     const deadline = t0 + cfg.stillTimeout;
+    // 측정 직전 위치를 하나 새로 받아 둔다. 정지 확인(1.5초) 동안 대개 도착한다
+    ctx.location.requestFresh();
+    let lastFresh = t0;
     let samples = [];
     let raw = [];
     let sign = 1;
@@ -135,6 +139,10 @@ export function initCheck(ctx) {
       const dur = windowDuration(w);
       const nFix = ctx.location.recent(cfg.locationWindow).length;
       const elapsed = performance.now() / 1000 - t0;
+      if (nFix < cfg.minFixCount && performance.now() / 1000 - lastFresh > FRESH_INTERVAL) {
+        ctx.location.requestFresh();
+        lastFresh = performance.now() / 1000;
+      }
 
       $("#stillFill").style.width = `${Math.min(100, (dur / cfg.stillDuration) * 100)}%`;
       $("#stillText").textContent = `정지 ${fmt(Math.min(dur, cfg.stillDuration), 1)} / ${cfg.stillDuration}초`;
@@ -223,8 +231,8 @@ export function initCheck(ctx) {
       parts.push(entry.photo ? photoDone(entry) : photoButton(entry));
     } else if (report.decision === "reject") {
       parts.push(h("button", { class: "btn btn-primary", type: "button", onclick: start }, "다시 세우고 측정"));
-      // 거치대는 핸들이 꺾이면 기울기가 몇 도씩 틀어져서, 멀쩡한데 걸렸을 수 있다는 걸 같이 알려준다
-      if (ctx.state.cfg.phoneMount === "handlebar") parts.push(h("p", { class: "small muted" }, "핸들이 꺾여 있었다면 똑바로 펴고 다시 측정하세요."));
+      // 거치대는 핸들 상태가 보정 때와 다르면 기울기가 몇 도씩 틀어져서, 멀쩡한데 걸렸을 수 있다는 걸 같이 알려준다
+      if (ctx.state.cfg.phoneMount === "handlebar") parts.push(h("p", { class: "small muted" }, "핸들이 보정할 때와 다르게 놓여 있었다면 보정 때처럼 두고 다시 측정하세요."));
     }
     area.replaceChildren(...parts);
   }
@@ -274,12 +282,12 @@ export function initCheck(ctx) {
 
 function idleHint(cfg) {
   return cfg.phoneMount === "handlebar"
-    ? "핸들을 똑바로 펴고, 휴대폰은 거치대에 꽂은 채로 측정을 시작하세요."
+    ? "핸들은 보정할 때와 같은 상태로 두고, 휴대폰은 거치대에 꽂은 채로 측정을 시작하세요."
     : "휴대폰을 화면이 위로, 윗변이 핸들 쪽을 향하게 데크에 올려놓고 측정을 시작하세요.";
 }
 
 function placeText(cfg) {
-  return cfg.phoneMount === "handlebar" ? "핸들을 펴고 휴대폰과 킥보드에서 손을 떼세요." : "휴대폰을 데크에 올려놓고 손을 떼세요.";
+  return cfg.phoneMount === "handlebar" ? "핸들을 보정 때처럼 두고 휴대폰과 킥보드에서 손을 떼세요." : "휴대폰을 데크에 올려놓고 손을 떼세요.";
 }
 
 /** 결과 때 θ에서 3° 넘게 달라졌나. 거치대는 휴대폰을 집지 않고 킥보드째 다시 세우니 이걸로 알아챈다 */
