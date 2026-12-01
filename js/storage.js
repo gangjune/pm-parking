@@ -39,6 +39,14 @@ export const loadSign = () => read(K.sign, null);
 export const saveSign = (s) => write(K.sign, s);
 
 export const loadZones = () => read(K.zones, []);
+/** 이 브라우저에 구역을 한 번이라도 저장했나. 처음 여는 기기에만 기본 구역 파일을 자동으로 넣으려고 쓴다 */
+export function hasStoredZones() {
+  try {
+    return localStorage.getItem(K.zones) !== null;
+  } catch {
+    return true; // 저장소를 못 읽으면 자동으로 넣지 않는다
+  }
+}
 export const saveZones = (z) => write(K.zones, z);
 
 export const loadLogs = () => read(K.logs, []);
