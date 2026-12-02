@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#E7ECEB" />
+  <meta name="theme-color" content="#FFFFFF" />
   <link rel="icon" href="data:," />
-  <title>PM 주차 판정 실험</title>
+  <title>GCOO 반납 시연 · PM 주차 판정</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -13,112 +13,181 @@
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+  <!-- 공개 주소에 올라가는 시연물이라 실제 서비스로 오해하지 않게 항상 보이게 둔다 -->
+  <div class="proto-bar" role="note">리빙랩 시연용 프로토타입 · 실제 대여와 결제는 되지 않아요</div>
+
   <header class="topbar">
-    <h1 class="app-title">PM 주차 판정 실험</h1>
-    <div class="status-strip" id="statusStrip">
-      <span class="chip" id="chipMotion" data-state="off"><i></i><span>모션 꺼짐</span></span>
-      <span class="chip" id="chipGps" data-state="off"><i></i><span>GPS 꺼짐</span></span>
-      <span class="chip" id="chipCalib" data-state="warn"><i></i><span>보정 필요</span></span>
-      <button class="btn btn-small" id="btnSensorsOn" type="button">센서 켜기</button>
-    </div>
-    <nav class="tabs" role="tablist" aria-label="화면">
-      <button role="tab" class="tab" data-tab="ride" aria-selected="true">주행</button>
-      <button role="tab" class="tab" data-tab="check" aria-selected="false">판정</button>
-      <button role="tab" class="tab" data-tab="sensors" aria-selected="false">센서</button>
-      <button role="tab" class="tab" data-tab="calib" aria-selected="false">보정</button>
-      <button role="tab" class="tab" data-tab="zones" aria-selected="false">구역</button>
-      <button role="tab" class="tab" data-tab="logs" aria-selected="false">기록</button>
-      <button role="tab" class="tab" data-tab="settings" aria-selected="false">설정</button>
-    </nav>
+    <button class="logo" id="btnHome" type="button" aria-label="시연 시작 화면으로">GCOO</button>
+    <span class="appbar-title" id="appTitle">시연 시작</span>
+    <button class="icon-btn" id="btnTools" type="button" aria-label="실험 도구">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
   </header>
 
   <div class="banner" id="secureBanner" hidden>
-    센서는 HTTPS 주소에서만 켜집니다. GitHub Pages 주소(https://…github.io)로 접속하세요.
+    센서는 HTTPS 주소에서만 켜져요. GitHub Pages 주소(https://…github.io)로 접속하세요.
   </div>
 
   <main>
+    <!-- 시연 시작: 발표 때 보여줄 흐름을 고르는 첫 화면 -->
+    <section class="panel" id="tab-demo" role="tabpanel">
+      <div class="demo">
+        <h1 class="demo-title">어떤 흐름을 볼까요?</h1>
+        <ul class="demo-list" id="demoList"></ul>
+        <p class="demo-foot">판정이 실제로 도는 화면은 앱 실행부터 시작과 실시간 측정이에요. 나머지는 상황별 예시 화면이에요.</p>
+      </div>
+    </section>
+
+    <!-- 대여·사진·결제 같은 정적 화면은 flow.js가 정의에 따라 그린다 -->
+    <section class="panel" id="tab-screen" role="tabpanel" hidden>
+      <div id="screenRoot"></div>
+    </section>
+
     <!-- 주행 -->
-    <section class="panel panel-ride" id="tab-ride" role="tabpanel">
-      <div class="ride">
-        <div id="rideMap" class="ride-map" role="region" aria-label="주행 지도. 내 위치와 가장 가까운 주차구역"></div>
-        <button class="btn btn-small ride-recenter" id="btnRecenter" type="button" hidden>내 위치로</button>
-        <div class="ride-card" id="rideCard" data-state="off" aria-live="polite">
-          <div class="ride-info">
-            <span class="ride-label" id="rideLabel">주차구역</span>
-            <strong class="ride-dist" id="rideDist">–</strong>
-            <span class="ride-sub" id="rideSub">주행을 시작하면 내 위치와 가장 가까운 주차구역을 지도에 보여줍니다.</span>
+    <section class="panel" id="tab-ride" role="tabpanel" hidden>
+      <div class="scr ride">
+        <div class="ride-mapwrap">
+          <div id="rideMap" class="ride-map" role="region" aria-label="주행 지도. 내 위치와 가장 가까운 지정 주차구역"></div>
+          <span class="map-chip">시연용 위치</span>
+          <button class="map-btn" id="btnRecenter" type="button" hidden>내 위치로</button>
+        </div>
+        <div class="scr-body ride-card" id="rideCard" data-state="off" aria-live="polite">
+          <p class="scr-tag" id="rideLabel"></p>
+          <h2 class="ride-dist" id="rideDist">이용을 시작해 주세요</h2>
+          <p class="scr-text" id="rideSub"></p>
+          <div class="ride-stats">
+            <div><span>주행거리</span><strong id="rideDistance">0 m</strong></div>
+            <div><span>탑승 시간</span><strong id="rideTime">00:00</strong></div>
           </div>
-          <button class="btn btn-primary btn-big" id="btnRideStart" type="button">주행 시작</button>
-          <button class="btn btn-big" id="btnRideReturn" type="button" hidden>반납하기</button>
+        </div>
+        <div class="scr-actions">
+          <div class="btn-pair" id="ridePair" hidden>
+            <button class="btn-sub" id="btnMapClose" type="button">지도 닫기</button>
+            <button class="btn-sub" id="btnScreenLock" type="button">화면 잠금</button>
+          </div>
+          <button class="btn-main" id="btnRideStart" type="button">이용 시작</button>
+          <button class="btn-main" id="btnRideReturn" type="button" hidden>반납하기</button>
         </div>
       </div>
     </section>
 
-    <!-- 판정 -->
-    <section class="panel" id="tab-check" role="tabpanel" hidden>
-      <figure class="scooter-figure">
-        <svg id="scooterSvg" viewBox="0 0 360 240" role="img" aria-label="뒤에서 본 킥보드 기울기 도식"></svg>
-        <figcaption class="readouts">
-          <div class="readout"><span class="readout-label">좌우 θ</span><span class="readout-value" id="liveLean">–</span></div>
-          <div class="readout"><span class="readout-label">앞뒤</span><span class="readout-value" id="livePitch">–</span></div>
-          <div class="readout"><span class="readout-label">GPS</span><span class="readout-value" id="liveGps">–</span></div>
-        </figcaption>
-        <div class="preview" id="previewStrip" data-level="idle" aria-live="polite">
-          <i aria-hidden="true"></i>
-          <div>
-            <strong id="previewTitle">지금 상태 미리보기</strong>
-            <span id="previewText">센서를 켜면 이대로 두었을 때 어떤 판정이 나올지 보여줍니다.</span>
+    <!-- 반납 판정: 측정 준비(ready) → 자동 측정(running) → 결과(result)를 한 화면에서 바꿔 보여준다 -->
+    <section class="panel" id="tab-check" role="tabpanel" data-phase="ready" hidden>
+      <div class="scr check">
+        <figure class="scr-visual check-visual" id="checkVisual" data-tone="ok">
+          <svg id="scooterSvg" viewBox="0 0 360 240" role="img" aria-label="뒤에서 본 킥보드 기울기 도식"></svg>
+          <div class="preview" id="previewStrip" data-level="idle" aria-live="polite">
+            <i aria-hidden="true"></i>
+            <div>
+              <strong id="previewTitle">지금 상태 미리보기</strong>
+              <span id="previewText">센서를 켜면 이대로 두었을 때 어떤 판정이 나올지 보여줘요.</span>
+            </div>
+          </div>
+        </figure>
+
+        <div class="run-head only-running">
+          <div class="run-heading"><h2>실시간 주차 측정</h2></div>
+          <div class="run-status">
+            <div id="runTextSlot"></div>
+            <p class="run-sub">측정이 끝날 때까지 손을 떼 주세요.</p>
           </div>
         </div>
-      </figure>
 
-      <div class="progress-block">
-        <div class="progress-row">
-          <span id="phaseText">핸들은 보정할 때와 같은 상태로 두고, 휴대폰은 거치대에 꽂은 채로 측정을 시작하세요.</span>
-        </div>
-        <div class="meter" aria-hidden="true"><div class="meter-fill" id="stillFill"></div></div>
-        <div class="progress-row small muted">
-          <span id="stillText">정지 0.0 / 1.5초</span>
-          <span id="fixText">위치 0 / 3개</span>
-        </div>
-      </div>
-
-      <div class="actions">
-        <button class="btn btn-primary btn-big" id="btnMeasure" type="button">측정 시작</button>
-        <button class="btn btn-ghost" id="btnAbort" type="button" hidden>측정 중단</button>
-      </div>
-
-      <div class="result" id="resultBox" hidden>
-        <div class="decision" id="decision"></div>
-        <p class="decision-msg" id="decisionMsg"></p>
-        <div class="next-step" id="nextStep"></div>
-        <ol class="checks" id="checkList"></ol>
-        <details class="metrics">
-          <summary>측정값 전체</summary>
-          <pre id="metricsPre"></pre>
-        </details>
-        <div class="label-block">
-          <p class="small">실제로는 어땠나요? 정답을 남겨야 잘못 통과시킨 비율을 셀 수 있습니다.</p>
-          <div class="segmented" id="labelSeg">
-            <button type="button" data-label="correct">올바른 주차</button>
-            <button type="button" data-label="wrong">잘못된 주차</button>
+        <div class="tilt-cards">
+          <div class="tilt-card" id="leanCard">
+            <span class="tilt-label">좌우 기울기</span>
+            <strong class="tilt-value" id="liveLean">–</strong>
+            <span class="tilt-dir" id="liveLeanDir"></span>
           </div>
-          <label class="field">
-            <span>메모</span>
-            <input type="text" id="memoInput" placeholder="예: 경사판 5°, 점자블록 2 m 옆" />
-          </label>
+          <div class="tilt-card" id="pitchCard">
+            <span class="tilt-label">앞뒤 기울기</span>
+            <strong class="tilt-value" id="livePitch">–</strong>
+            <span class="tilt-dir">위치 <b id="liveGps">–</b></span>
+          </div>
+        </div>
+
+        <ul class="run-rows only-running">
+          <li id="rowStill" data-state="wait"><span>정지 상태</span><b>· 확인 중</b></li>
+          <li id="rowSway" data-state="wait"><span>흔들림</span><b>· 확인 중</b></li>
+          <li id="rowFix" data-state="wait"><span>주차 위치</span><b id="fixText">위치 0 / 2개</b></li>
+          <li data-state="ok"><span>지지대</span><b>✓ 펼침 · 직접 확인</b></li>
+        </ul>
+        <div class="run-time only-running">
+          <div class="run-time-row"><span>측정 시간</span><span id="stillText">0.0초 / 1.5초</span></div>
+          <div class="meter" aria-hidden="true"><div class="meter-fill" id="stillFill"></div></div>
+        </div>
+
+        <div class="scr-body only-ready">
+          <p class="scr-tag">측정 준비</p>
+          <h2 class="scr-title" id="readyTitle">핸들을 보정 때처럼 두세요</h2>
+          <div class="scr-text" id="readyTextSlot"><p id="phaseText"></p></div>
+          <p class="notice" id="calibNotice" hidden>보정 전이라 결과가 사진 확인으로만 나와요. 실험 도구 › 보정에서 기준 자세를 저장하세요.</p>
+        </div>
+
+        <div class="scr-body result" id="resultBox" hidden>
+          <p class="scr-tag"><span id="decision"></span><span id="resultSub"></span></p>
+          <h2 class="scr-title" id="resultTitle"></h2>
+          <p class="scr-text" id="decisionMsg"></p>
+          <div class="scr-text muted-hint" id="resultHintSlot"></div>
+          <div class="label-block" id="labelBlock" hidden>
+            <p class="small">실제로는 어땠나요? 정답을 남겨야 잘못 통과시킨 비율을 셀 수 있어요.</p>
+            <div class="segmented" id="labelSeg">
+              <button type="button" data-label="correct">올바른 주차</button>
+              <button type="button" data-label="wrong">잘못된 주차</button>
+            </div>
+            <label class="field">
+              <span>메모</span>
+              <input type="text" id="memoInput" placeholder="예: 경사판 5°, 점자블록 2 m 옆" />
+            </label>
+          </div>
+          <details class="metrics">
+            <summary>항목별 결과 자세히 보기</summary>
+            <ol class="checks" id="checkList"></ol>
+            <pre id="metricsPre"></pre>
+          </details>
+        </div>
+
+        <div class="scr-actions">
+          <div class="next-step" id="nextStep"></div>
+          <button class="btn-main only-ready" id="btnMeasure" type="button">지지대를 폈어요 · 측정 시작</button>
+          <button class="btn-sub only-ready" id="btnNoMount" type="button">거치할 수 없어요</button>
+          <button class="btn-main only-running" id="btnAbort" type="button">측정 중단</button>
+          <button class="btn-sub only-result" id="btnRemeasure" type="button">다시 측정</button>
         </div>
       </div>
+    </section>
+
+    <!-- 실험 도구: 사용자 화면에는 없지만 시연 준비(보정·구역·설정)에 꼭 필요한 기능을 모아 둔다 -->
+    <section class="panel tool-panel" id="tab-tools" role="tabpanel" hidden>
+      <div class="status-strip" id="statusStrip">
+        <span class="chip" id="chipMotion" data-state="off"><i></i><span>모션 꺼짐</span></span>
+        <span class="chip" id="chipGps" data-state="off"><i></i><span>GPS 꺼짐</span></span>
+        <span class="chip" id="chipCalib" data-state="warn"><i></i><span>보정 필요</span></span>
+        <button class="btn btn-small" id="btnSensorsOn" type="button">센서 켜기</button>
+      </div>
+      <ul class="tool-menu">
+        <li><button type="button" data-go="check">반납 측정<small>판정 화면을 바로 엽니다</small></button></li>
+        <li><button type="button" data-go="ride">주행 지도<small>위치를 따라가며 가까운 지정구역 표시</small></button></li>
+        <li><button type="button" data-go="calib">보정<small>거치대·발판 기준 자세</small></button></li>
+        <li><button type="button" data-go="zones">구역<small>허용·금지 구역 그리기, GeoJSON</small></button></li>
+        <li><button type="button" data-go="settings">설정<small>임계값, 현장 설정 파일</small></button></li>
+        <li><button type="button" data-go="logs">기록<small>측정 기록 요약과 내보내기</small></button></li>
+        <li><button type="button" data-go="sensors">센서<small>원시 센서 값 확인</small></button></li>
+        <li><button type="button" data-go="demo">시연 시작 화면<small>상황 선택으로 돌아가기</small></button></li>
+      </ul>
+      <label class="check-row lab-row"><input type="checkbox" id="labMode" /> 실험 모드: 결과 화면에 정답 라벨과 메모 보이기</label>
     </section>
 
     <!-- 센서 -->
-    <section class="panel" id="tab-sensors" role="tabpanel" hidden>
+    <section class="panel tool-panel" id="tab-sensors" role="tabpanel" hidden>
+      <button class="back-link" type="button" data-go="tools">‹ 실험 도구</button>
       <p class="lead">값이 기대대로 움직이는지 먼저 확인하세요. 휴대폰 왼쪽을 내리면 좌우 값이 커져야 합니다(스탠드가 왼쪽일 때).</p>
       <dl class="kv" id="sensorKv"></dl>
     </section>
 
     <!-- 보정 -->
-    <section class="panel" id="tab-calib" role="tabpanel" hidden>
+    <section class="panel tool-panel" id="tab-calib" role="tabpanel" hidden>
+      <button class="back-link" type="button" data-go="tools">‹ 실험 도구</button>
       <div class="mount-pick">
         <span class="small muted">휴대폰 위치</span>
         <div class="segmented" id="mountSeg" role="group" aria-label="휴대폰 위치">
@@ -165,7 +234,8 @@
     </section>
 
     <!-- 구역 -->
-    <section class="panel panel-wide" id="tab-zones" role="tabpanel" hidden>
+    <section class="panel tool-panel panel-wide" id="tab-zones" role="tabpanel" hidden>
+      <button class="back-link" type="button" data-go="tools">‹ 실험 도구</button>
       <div id="map" class="map"></div>
       <div class="zone-tools">
         <div class="segmented" id="zoneKindSeg">
@@ -194,7 +264,8 @@
     </section>
 
     <!-- 기록 -->
-    <section class="panel" id="tab-logs" role="tabpanel" hidden>
+    <section class="panel tool-panel" id="tab-logs" role="tabpanel" hidden>
+      <button class="back-link" type="button" data-go="tools">‹ 실험 도구</button>
       <table class="summary" id="logSummary"></table>
       <div class="tool-row">
         <button class="btn" id="btnCsv" type="button">CSV 내보내기</button>
@@ -205,7 +276,8 @@
     </section>
 
     <!-- 설정 -->
-    <section class="panel" id="tab-settings" role="tabpanel" hidden>
+    <section class="panel tool-panel" id="tab-settings" role="tabpanel" hidden>
+      <button class="back-link" type="button" data-go="tools">‹ 실험 도구</button>
       <div class="settings">
         <fieldset id="presetBox">
           <legend>현장 설정 파일</legend>

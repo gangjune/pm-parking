@@ -1,13 +1,18 @@
 import { LocalProjection, LocalPolygon, nearestAllowed } from "../core/geo.js";
+import { geoErrorText } from "../sensors/location.js";
 import { $, fmt } from "./util.js";
 
 const DEFAULT_CENTER = [37.4505, 126.6537]; // 위치를 아직 못 받았을 때만 쓰는 시작점(인하대 근처)
 const FIT_INTERVAL_MS = 2500; // 매 fix마다 범위를 다시 맞추면 지도가 계속 출렁여서 간격을 둔다
+const LOW_ACCURACY_M = 100; // 정밀 위치를 끄면 오차가 수백 m로 나온다. 이 정도면 구역 안내가 의미 없다
+// 디자인에서 지정구역은 파란 P, 금지구역은 빨강이다
 const STYLE = {
-  allowed: { color: "#1B7F45", weight: 2, fillOpacity: 0.16 },
-  forbidden: { color: "#BF2E25", weight: 1.5, dashArray: "4 4", fillOpacity: 0.12 },
-  nearest: { color: "#1B7F45", weight: 4, fillOpacity: 0.34, className: "zone-nearest" },
+  allowed: { color: "#255986", weight: 2, fillOpacity: 0.16 },
+  forbidden: { color: "#A43732", weight: 1.5, dashArray: "4 4", fillOpacity: 0.14 },
+  nearest: { color: "#255986", weight: 4, fillOpacity: 0.32, className: "zone-nearest" },
 };
+// 반납하기를 눌렀을 때 그 순간 지도 상태로 고르는 도착 화면(Figma 04 계열)
+const ARRIVAL = { inside: "s04", far: "s04A", nozones: "s04A", forbidden: "s04B" };
 
 /**
  * 주행 화면. 달리는 동안 내 위치를 따라가며 가장 가까운 허용구역을 강조한다.
@@ -23,6 +28,8 @@ export function initRide(ctx) {
   let lastFitAt = 0;
   let lastNearestId = null;
   let wakeLock = null;
+  // 주행거리·탑승 시간. 화면 표시용이고 판정과 기록에는 쓰지 않는다
+  const trip = { startedAt: null, meters: 0, last: null };
 
   function ensureMap() {
     if (map || typeof L === "undefined") return;
@@ -58,9 +65,8 @@ export function initRide(ctx) {
 
   function fit(bounds, animate = true) {
     programmatic = true;
-    // 아래 카드가 지도를 덮는 만큼 아래쪽 여백을 더 준다
-    const card = $("#rideCard").offsetHeight || 140;
-    map.fitBounds(bounds, { paddingTopLeft: [40, 50], paddingBottomRight: [40, card + 36], maxZoom: 19, animate });
+    // 위쪽은 시연용 위치 표시와 P 태그가 잘리지 않게 여백을 더 준다
+    map.fitBounds(bounds, { paddingTopLeft: [36, 64], paddingBottomRight: [36, 30], maxZoom: 19, animate });
     lastFitAt = Date.now();
   }
 
@@ -112,8 +118,11 @@ export function initRide(ctx) {
     const on = ctx.location.running;
     $("#btnRideStart").hidden = on;
     $("#btnRideReturn").hidden = !on;
-    // 구역 안이면 지금 반납하는 게 맞는 행동이라 버튼을 주 버튼으로 바꾼다
-    $("#btnRideReturn").classList.toggle("btn-primary", state === "inside");
+    $("#ridePair").hidden = !on;
+    // 구역 안이면 지금 반납하는 게 맞는 행동이라 반납 버튼을 강조한다
+    $("#btnRideReturn").classList.toggle("btn-go", state === "inside");
+    // 구역이 바뀌면 다른 화면에 있어도 update가 돈다. 그때 남의 화면 제목을 덮지 않게
+    if (ctx.currentTab === "ride") ctx.setTitle(on ? "주행 중" : "주행 준비", on ? "ok" : "");
   }
 
   function update(forceFit = false) {
@@ -123,29 +132,35 @@ export function initRide(ctx) {
 
     if (!ctx.location.running) {
       renderZones(null);
-      return setCard("off", { label: "주차구역", dist: "–", sub: "주행을 시작하면 내 위치와 가장 가까운 주차구역을 지도에 보여줍니다." });
+      return setCard("off", { dist: "이용을 시작해 주세요", sub: "이용 시작을 누르면 내 위치와 가까운 지정 주차구역을 지도에 보여드려요." });
     }
     if (!f) {
       renderZones(null);
-      return setCard("searching", { label: "내 위치", dist: "찾는 중", sub: "하늘이 보이는 곳에서 더 빨리 잡힙니다." });
+      const err = ctx.location.lastError;
+      // 권한 거부(code 1)는 기다려도 안 풀려서 찾는 중과 따로 보여준다
+      if (err?.code === 1) return setCard("denied", { label: "위치 권한 필요", dist: "위치 접근을 허용해 주세요", sub: "휴대폰 설정에서 브라우저의 위치 접근을 켜고 정확한 위치도 켠 뒤 페이지를 다시 열어 주세요." });
+      return setCard("searching", { label: "위치 찾는 중", dist: "내 위치를 찾고 있어요", sub: err ? geoErrorText(err) : "하늘이 보이는 곳에서 더 빨리 잡혀요." });
     }
 
     const near = nearestAllowed({ lat: f.lat, lon: f.lon }, ctx.state.zones);
     const zone = near ? ctx.state.zones.find((z) => z.id === near.zoneId) : null;
     renderZones(near?.zoneId ?? null);
-    const accText = f.accuracy > 15 ? ` 위치 오차가 ±${fmt(f.accuracy, 0)} m라 실제와 다를 수 있습니다.` : "";
+    const accText = f.accuracy > 15 ? ` 위치 오차가 ±${fmt(f.accuracy, 0)} m라 실제와 다를 수 있어요.` : "";
 
-    if (!near) {
-      setCard("nozones", { label: "주차구역", dist: "없음", sub: "등록된 주차구역이 없습니다. 구역 탭에서 추가하세요." });
+    if (f.accuracy > LOW_ACCURACY_M) {
+      if (zone) renderTag(zone, distText(near.distance));
+      setCard("lowacc", { label: "위치 정확도 낮음", dist: "위치 오차가 너무 커요", sub: `지금 오차가 ±${fmt(f.accuracy, 0)} m예요. 설정에서 정확한 위치를 켜 주세요.` });
+    } else if (!near) {
+      setCard("nozones", { label: "주변 지정구역 없음", dist: "가까운 지정구역이 없어요", sub: "등록된 주차구역이 없어요. 실험 도구 › 구역에서 추가하세요." });
     } else if (forbiddenHere(f)) {
       renderTag(zone, distText(near.distance));
-      setCard("forbidden", { label: "지금 위치", dist: "주차 금지", sub: `가장 가까운 주차구역은 ${distText(near.distance)} 떨어져 있습니다.${accText}` });
+      setCard("forbidden", { label: "반납 금지구역", dist: "여기는 반납할 수 없어요", sub: `가까운 P까지 ${distText(near.distance)}예요. 빨간 구역을 벗어나 주세요.${accText}` });
     } else if (near.distance === 0) {
       renderTag(zone, "여기");
-      setCard("inside", { label: "지금 위치", dist: "주차구역 안", sub: `여기서 세우고 반납하면 됩니다.${accText}` });
+      setCard("inside", { label: "지정구역 안", dist: "지정구역에 도착했어요", sub: `여기서 세우고 반납하면 할인돼요.${accText}` });
     } else {
       renderTag(zone, distText(near.distance));
-      setCard("far", { label: "가장 가까운 주차구역", dist: distText(near.distance), sub: `초록 테두리가 깜박이는 곳입니다.${accText}` });
+      setCard("far", { label: "가장 가까운 지정구역", dist: `P까지 ${distText(near.distance)}`, sub: `파란 P는 지정구역이에요. 이곳에 반납하면 할인돼요.${accText}` });
     }
 
     if (!follow) return;
@@ -162,11 +177,45 @@ export function initRide(ctx) {
     } else fit(L.latLngBounds(pts));
   }
 
-  // 지도 높이를 상단 바를 뺀 화면 전체로. 상단 바 높이는 칩 줄바꿈에 따라 바뀌어서 그때그때 잰다
+  // 지도는 아래 카드와 버튼을 뺀 나머지를 채운다. 화면을 상단 바들 아래 높이에 딱 맞춰야 지도 칸이 정해진다
   function sizeMap() {
-    const top = document.querySelector(".topbar")?.offsetHeight ?? 0;
-    $("#rideMap").style.height = `calc(100svh - ${top}px)`;
+    const top = (document.querySelector(".proto-bar")?.offsetHeight ?? 0) + (document.querySelector(".topbar")?.offsetHeight ?? 0);
+    document.querySelector("#tab-ride .ride").style.height = `calc(100dvh - ${top}px)`;
     map?.invalidateSize();
+  }
+
+  // ---------- 주행거리·탑승 시간 ----------
+  function startTrip() {
+    if (trip.startedAt) return;
+    trip.startedAt = Date.now();
+    trip.meters = 0;
+    trip.last = null;
+  }
+
+  function addFix(f) {
+    // 오차가 큰 fix끼리 이으면 서 있어도 거리가 늘어서, 오차보다 크게 움직였을 때만 더한다
+    if (!trip.startedAt || !f || f.accuracy > 30) return;
+    if (!trip.last) return void (trip.last = f);
+    const p = new LocalProjection({ lat: trip.last.lat, lon: trip.last.lon }).toLocal({ lat: f.lat, lon: f.lon });
+    const d = Math.hypot(p.x, p.y);
+    if (d > Math.max(3, f.accuracy)) {
+      trip.meters += d;
+      trip.last = f;
+    }
+  }
+
+  function renderTrip() {
+    const sec = trip.startedAt ? Math.floor((Date.now() - trip.startedAt) / 1000) : 0;
+    const p = (n) => String(n).padStart(2, "0");
+    $("#rideTime").textContent = `${p(Math.floor(sec / 60))}:${p(sec % 60)}`;
+    $("#rideDistance").textContent = trip.meters >= 1000 ? `${(trip.meters / 1000).toFixed(1)} km` : `${Math.round(trip.meters)} m`;
+  }
+  setInterval(() => ctx.currentTab === "ride" && renderTrip(), 1000);
+
+  /** 반납하기 순간의 도착 화면. 위치를 못 받았거나 오차가 크면 위치 확인 필요(04C) */
+  function arrivalScreen() {
+    if (map) update();
+    return ARRIVAL[$("#rideCard").dataset.state] ?? "s04C";
   }
 
   async function syncWakeLock() {
@@ -184,19 +233,26 @@ export function initRide(ctx) {
     }
   }
 
-  $("#btnRideStart").addEventListener("click", async () => {
+  /** 이용 시작. iOS 모션 권한 때문에 ensureSensors가 이 탭 핸들러의 첫 await여야 한다 */
+  async function startRide() {
     const ok = await ctx.ensureSensors();
-    if (!ok) return;
+    if (!ok) return ctx.showScreen("permMotion");
+    startTrip();
+    if (ctx.currentTab !== "ride") ctx.showTab("ride");
     setFollow(true);
     syncWakeLock();
-  });
-  $("#btnRideReturn").addEventListener("click", () => {
-    ctx.showTab("check");
-    window.scrollTo(0, 0);
-  });
+  }
+  ctx.startRide = startRide;
+  ctx.arrivalScreen = arrivalScreen;
+
+  $("#btnRideStart").addEventListener("click", startRide);
+  $("#btnRideReturn").addEventListener("click", () => ctx.showScreen(arrivalScreen()));
+  $("#btnMapClose").addEventListener("click", () => ctx.showScreen("s03H"));
+  $("#btnScreenLock").addEventListener("click", () => ctx.showScreen("s03L"));
   $("#btnRecenter").addEventListener("click", () => setFollow(true));
 
   ctx.location.onUpdate(() => {
+    addFix(locate());
     if (ctx.currentTab === "ride") update();
   });
   ctx.on("zones-changed", () => {
@@ -213,6 +269,7 @@ export function initRide(ctx) {
         sizeMap();
         update(true);
       }, 60);
+      renderTrip();
       syncWakeLock();
     },
     hide: syncWakeLock,

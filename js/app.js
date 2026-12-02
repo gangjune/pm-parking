@@ -11,8 +11,11 @@ import { initCalib } from "./ui/calib.js";
 import { initZones } from "./ui/zones.js";
 import { initLogs } from "./ui/logs.js";
 import { initSettings } from "./ui/settings.js";
+import { initFlow } from "./ui/flow.js";
 
 const listeners = {};
+// 실험 모드 여부. 판정 기록과 상관없는 화면 설정이라 기존 저장 키(pm.*.v1)와 따로 둔다
+const LAB_KEY = "pm.labMode.v1";
 
 const ctx = {
   state: {
@@ -24,7 +27,7 @@ const ctx = {
   },
   motion: new MotionSensor(),
   location: new LocationSensor(),
-  currentTab: "ride",
+  currentTab: "demo",
 
   on(evt, cb) {
     (listeners[evt] ??= []).push(cb);
@@ -94,7 +97,20 @@ const ctx = {
 
   saveLogsNow: () => persistLogs(),
   showTab: (name) => showTab(name),
+
+  /** 상단 바 오른쪽 화면 이름. tone이 ok면 주행 중·완료처럼 초록으로 */
+  setTitle(text, tone) {
+    const t = $("#appTitle");
+    t.textContent = text;
+    t.dataset.tone = tone ?? "";
+  },
+
+  labMode: () => localStorage.getItem(LAB_KEY) === "1",
+  lastFlowTab: "demo",
 };
+
+// 실험 도구 안의 화면은 Figma에 없어서 상단 제목만 붙인다. 사용자 화면은 각자 setTitle로 바꾼다
+const TOOL_TITLES = { tools: "실험 도구", sensors: "센서", calib: "보정", zones: "구역", logs: "기록", settings: "설정", demo: "시연 시작" };
 
 function persistLogs() {
   if (store.saveLogs(ctx.state.logs)) return;
@@ -150,21 +166,37 @@ const tabHooks = {};
 function showTab(name) {
   const prev = ctx.currentTab;
   ctx.currentTab = name;
-  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+  // 권한 안내 화면의 돌아가기가 어디로 갈지. 정적 화면(screen)은 그 자체로 돌아갈 곳이 아니라 뺀다
+  if (["demo", "ride", "check"].includes(name)) ctx.lastFlowTab = name;
   document.querySelectorAll('[role="tabpanel"]').forEach((p) => (p.hidden = p.id !== `tab-${name}`));
+  if (TOOL_TITLES[name]) ctx.setTitle(TOOL_TITLES[name]);
   // 탭 훅은 함수(보일 때만) 또는 {show, hide}. 주행 탭은 떠날 때 화면 꺼짐 방지를 풀어야 해서 hide가 있다
   if (prev !== name) tabHooks[prev]?.hide?.();
   const hook = tabHooks[name];
   if (typeof hook === "function") hook();
   else hook?.show?.();
+  if (prev !== name) window.scrollTo(0, 0);
 }
 
 function boot() {
   if (!window.isSecureContext) $("#secureBanner").hidden = false;
 
-  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
   $("#btnSensorsOn").addEventListener("click", () => ctx.ensureSensors());
+  $("#btnHome").addEventListener("click", () => showTab("demo"));
+  $("#btnTools").addEventListener("click", () => showTab("tools"));
+  // 실험 도구 메뉴와 각 도구 화면의 뒤로 가기는 data-go 하나로 처리한다
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-go]");
+    if (b) showTab(b.dataset.go);
+  });
+  const lab = $("#labMode");
+  lab.checked = ctx.labMode();
+  lab.addEventListener("change", () => {
+    localStorage.setItem(LAB_KEY, lab.checked ? "1" : "0");
+    ctx.emit("lab-changed");
+  });
 
+  tabHooks.screen = initFlow(ctx).screen;
   tabHooks.ride = initRide(ctx);
   tabHooks.check = initCheck(ctx);
   tabHooks.sensors = initSensorsTab(ctx);
@@ -178,7 +210,7 @@ function boot() {
   ctx.location.onUpdate(() => updateStatus());
   setInterval(updateStatus, 500);
   updateStatus();
-  showTab("ride");
+  showTab("demo");
 }
 
 // 디버깅·브라우저 테스트용. 실기기에서 콘솔로 상태를 볼 때도 쓴다
