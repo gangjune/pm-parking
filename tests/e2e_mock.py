@@ -82,8 +82,16 @@ def move_to(page, east_m, north_m=0.0, settle=11000):
     mock(page, lat=LAT0 + north_m / 111320, lon=LON0 + east_m / M_PER_DEG_LON)
     page.wait_for_timeout(settle)  # 기본값은 이전 위치가 위치 사용 구간(10초)에서 빠지게
 
+def goto(page, name):
+    """탭 줄이 없어졌다. 실험 도구 메뉴(⚙)를 거쳐 화면을 연다"""
+    page.click("#btnTools")
+    page.click(f'#tab-tools [data-go="{name}"]')
+
 def measure(page, lean, pitch=0.0, n_logs=None, sway=0.0):
     mock(page, moving=True, sway=0)
+    # 결과 화면이면 다시 측정으로 측정 준비 화면부터 연다
+    if not page.is_visible("#btnMeasure"):
+        page.click("#btnRemeasure")
     page.click("#btnMeasure")
     page.wait_for_timeout(600)
     mock(page, roll=lean + BIAS_ROLL, pitch=pitch + BIAS_PITCH, moving=False, sway=sway)
@@ -92,10 +100,15 @@ def measure(page, lean, pitch=0.0, n_logs=None, sway=0.0):
     return page.inner_text("#decision")
 
 def card_shot(page, path):
-    """상단 바가 sticky라 요소 캡처 위에 겹친다. 잠깐 static으로 바꿔 찍는다"""
-    page.evaluate("document.querySelector('.topbar').style.position = 'static'")
+    """상단 바와 시연 표시가 sticky라 요소 캡처 위에 겹친다. 잠깐 static으로 바꿔 찍는다"""
+    page.evaluate("document.querySelectorAll('.topbar, .proto-bar').forEach(e => e.style.position = 'static')")
     page.locator("#resultBox").screenshot(path=path)
-    page.evaluate("document.querySelector('.topbar').style.position = ''")
+    page.evaluate("document.querySelectorAll('.topbar, .proto-bar').forEach(e => e.style.position = '')")
+
+def check_row(page, name):
+    """항목별 결과는 접힌 상세 보기 안에 있다. 접혀 있으면 innerText가 비어서 펼친 뒤 읽는다"""
+    page.evaluate("document.querySelector('#resultBox details.metrics').open = true")
+    return page.inner_text(f"#checkList li:has(.name:text('{name}'))")
 
 def result(page):
     return {"decision": page.inner_text("#decision"), "msg": page.inner_text("#decisionMsg")}
@@ -113,13 +126,18 @@ with sync_playwright() as pw:
     page.goto(BASE)
     page.wait_for_timeout(800)
     R["start_tab"] = page.evaluate("window.__pm.currentTab")
+    page.screenshot(path=str(OUT / "00_demo_start.png"))
+    # 정답 라벨은 실험 모드에서만 보인다
+    goto(page, "ride")
     R["ride_off"] = page.inner_text("#rideCard")
     page.screenshot(path=str(OUT / "00_ride_off.png"))
     page.click("#btnRideStart")
     page.wait_for_timeout(2000)
     R["ride_nozones"] = page.inner_text("#rideDist")
+    page.click("#btnTools")
+    page.check("#labMode")
 
-    page.click('.tab[data-tab="calib"]')
+    page.click('#tab-tools [data-go="calib"]')
     R["calib_before"] = page.inner_text("#calibState")
     if MODE == "deck":
         page.click('#mountSeg button[data-mount="deck"]')
@@ -154,7 +172,7 @@ with sync_playwright() as pw:
     page.screenshot(path=str(OUT / "01_calib.png"))
 
     # ---- 구역: 현재 위치 기준 20 m 허용 ----
-    page.click('.tab[data-tab="zones"]')
+    goto(page, "zones")
     page.wait_for_timeout(400)
     page.fill("#squareSide", "20")
     page.click("#btnSquare")
@@ -171,7 +189,7 @@ with sync_playwright() as pw:
     }""" % (LAT0, LON0))
 
     # ---- 주행 지도 ----
-    page.click('.tab[data-tab="ride"]')
+    goto(page, "ride")
     page.wait_for_timeout(3000)
     R["ride_inside"] = page.inner_text("#rideCard")
     R["ride_inside_tag"] = page.inner_text(".zone-tag")
@@ -191,7 +209,12 @@ with sync_playwright() as pw:
     R["recenter_after_click"] = page.is_visible("#btnRecenter")
     page.click("#btnRideReturn")
     page.wait_for_timeout(300)
+    # 반납하기는 그 순간 위치로 도착 화면(04 계열)을 고른다. 60 m 밖이니 지정구역 밖(04A)
     R["tab_after_return"] = page.evaluate("window.__pm.currentTab")
+    R["arrival_screen"] = page.evaluate("document.querySelector('#tab-screen').dataset.screen")
+    page.screenshot(path=str(OUT / "12_arrival.png"))
+    # 구역 밖에서는 디자인상 측정 버튼이 없다. 실험용 측정은 실험 도구에서 연다
+    goto(page, "check")
 
     # ---- S3 구역 밖 (동쪽 60 m) → 이제는 사진 ----
     page.wait_for_timeout(8000)
@@ -227,7 +250,7 @@ with sync_playwright() as pw:
     R["S1_stingy"] = measure(page, PHI, n_logs=3)
     R["S1_stingy_seconds"] = round(time.time() - t0, 1)
     R["S1_stingy_fresh_calls"] = page.evaluate("window.__mock.freshCalls")
-    R["S1_stingy_loc"] = page.inner_text("#checkList li:has(.name:text('위치'))")
+    R["S1_stingy_loc"] = check_row(page, '위치')
     mock(page, stingy=False)
 
     # ---- S2 경사 ----
@@ -245,22 +268,28 @@ with sync_playwright() as pw:
     R["S6"] = measure(page, 16.0, n_logs=6, sway=6.0)
     R["S6_seconds"] = round(time.time() - t0, 1)
     R["S6_msg"] = page.inner_text("#decisionMsg")
-    R["S6_sway_row"] = page.inner_text("#checkList li:has(.name:text('흔들림'))")
+    R["S6_sway_row"] = check_row(page, '흔들림')
     card_shot(page, str(OUT / "07_S6_sway.png"))
 
     # ---- S5 경계 → 사진 폴백 ----
     move_to(page, 10)  # 20 m 구역의 동쪽 경계선 위
     R["S5"] = measure(page, PHI, n_logs=7)
+    card_shot(page, str(OUT / "08_S5_result.png"))
     img = OUT / "fake_photo.png"
     from PIL import Image, ImageDraw
     im = Image.new("RGB", (1200, 900), (200, 210, 205)); ImageDraw.Draw(im).rectangle([400, 200, 800, 700], fill=(40, 60, 80)); im.save(img)
-    page.set_input_files("#nextStep input[type=file]", str(img))
-    page.wait_for_selector("#nextStep .photo-done", timeout=5000)
+    # 사진 찍기 → 사진 촬영 화면(08)의 label 버튼 → 처리(09) → 미리보기(10A)
+    page.click("#nextStep button")
+    page.set_input_files("#photoInput", str(img))
+    page.wait_for_selector('#tab-screen[data-screen="s10A"] .vis-photo img', timeout=8000)
     R["S5_photo_kb"] = page.evaluate("Math.round(window.__pm.state.logs[0].photo.length * 3 / 4 / 1024)")
-    card_shot(page, str(OUT / "08_S5_photo.png"))
+    page.screenshot(path=str(OUT / "08_S5_photo.png"))
+    page.click("text=사진 제출")
+    page.wait_for_selector('#tab-screen[data-screen="s11P"]', timeout=8000)
+    R["S5_after_submit"] = page.evaluate("document.querySelector('#tab-screen').dataset.screen")
 
     # ---- 기록 지도 ----
-    page.click('.tab[data-tab="zones"]')
+    goto(page, "zones")
     page.wait_for_timeout(500)
     before = page.evaluate("document.querySelectorAll('#map path.leaflet-interactive').length")
     page.check("#showLogs")
@@ -282,7 +311,7 @@ with sync_playwright() as pw:
     R["preset_list"] = page.inner_text("#zoneList li:last-child")
 
     # ---- 현장 설정 파일 내보내기: 현장에서 바꾼 설정 하나 + 메모 ----
-    page.click('.tab[data-tab="settings"]')
+    goto(page, "settings")
     page.wait_for_timeout(300)
     page.fill("#set-minFixCount", "1")
     page.click("#btnSaveSettings")
@@ -306,17 +335,18 @@ with sync_playwright() as pw:
     R["preset_auto"] = p2.evaluate("window.__pm.state.zones.map(z => z.name + (z.preset ? ' (기본)' : ''))")
     R["preset_auto_settings"] = p2.evaluate("({minFixCount: window.__pm.state.cfg.minFixCount, calibrated: window.__pm.isCalibrated()})")
     p2.on("dialog", lambda d: d.accept())
-    p2.click('.tab[data-tab="settings"]')
+    goto(p2, "settings")
     p2.click("#btnPresetCalib")
     p2.wait_for_function("document.querySelector('#presetInfo').textContent.includes('보정값을 불러왔습니다')", timeout=8000)
     R["preset_calib_info"] = p2.inner_text("#presetInfo")
     R["preset_calib_chip"] = p2.inner_text("#chipCalib")
+    p2.click("#btnTools")
     p2.click("#btnSensorsOn")
     p2.evaluate("(kw) => Object.assign(window.__mock, kw)", {"roll": PHI + BIAS_ROLL, "pitch": BIAS_PITCH, "moving": False})
     p2.wait_for_timeout(1200)
     # 같은 모의 폰이니 원래 기기에서 잰 기준 θ와 같게 읽혀야 한다
     R["preset_live_theta"] = p2.evaluate("Math.round(window.__pm.rad2deg(window.__pm.liveTilt().pose.lean) * 10) / 10")
-    p2.click('.tab[data-tab="calib"]')
+    p2.click('#tab-tools [data-go="calib"]')
     R["preset_calib_state"] = p2.inner_text("#calibState")
     ctx2.close()
 
@@ -325,13 +355,23 @@ with sync_playwright() as pw:
     ctx3.add_init_script(MOCK)
     ctx3.route("**/data/preset.json", lambda r: r.fulfill(status=404, body="not found"))
     p3 = ctx3.new_page(); p3.goto(BASE); p3.wait_for_timeout(1000)
-    p3.click('.tab[data-tab="settings"]')
+    goto(p3, "settings")
     p3.click("#btnPresetSettings"); p3.wait_for_timeout(500)
     R["preset_missing_info"] = p3.inner_text("#presetInfo")
     ctx3.close()
 
+    # ---- 사용자 흐름: 시연 시작 → 대여 → 이용 안내 → 주행. 이용 시작이 센서를 켜고 주행 화면으로 가야 한다 ----
+    page.click("#btnHome")
+    page.click("#demoList li:first-child button")
+    page.click("text=QR 코드 찍기")
+    page.click("text=QR 촬영하고 이용 시작")
+    page.click("text=이용 시작")
+    page.wait_for_timeout(800)
+    R["flow_after_start"] = page.evaluate("window.__pm.currentTab")
+    page.screenshot(path=str(OUT / "13_flow_ride.png"))
+
     # ---- 기록·CSV ----
-    page.click('.tab[data-tab="logs"]')
+    goto(page, "logs")
     page.wait_for_timeout(300)
     R["summary"] = page.inner_text("#logSummary")
     with page.expect_download() as dl:
