@@ -61,7 +61,7 @@ export function initCalib(ctx) {
         el.textContent = "거치대 기준 자세가 없습니다. 보정 전에는 다른 항목이 모두 통과해도 사진으로 확인하게 됩니다.";
         return;
       }
-      el.textContent = `거치대 기준 θ ${fmt(rad2deg(cfg.referenceLean), 1)}°, 통과 구간 ${fmt(rad2deg(cfg.minLean), 1)}° ~ ${fmt(rad2deg(cfg.maxLean), 1)}°${cfg.mountFrame.at ? `, ${new Date(cfg.mountFrame.at).toLocaleString("ko-KR")}` : ""}`;
+      el.textContent = `거치대 기준 θ ${fmt(rad2deg(cfg.referenceLean), 1)}°, 통과 구간 ${fmt(rad2deg(cfg.minLean), 1)}° ~ ${fmt(rad2deg(cfg.maxLean), 1)}°${cfg.mountFrame.at ? `, ${new Date(cfg.mountFrame.at).toLocaleString("ko-KR")}` : ""}${cfg.mountFrame.fromPreset ? " (현장 설정 파일에서 불러옴)" : ""}`;
       return;
     }
     if (bias == null || sign == null) {
@@ -73,7 +73,7 @@ export function initCalib(ctx) {
     el.append(
       `저장된 보정값: 좌우 ${fmt(rad2deg(bias.roll), 2)}°, 앞뒤 ${fmt(rad2deg(bias.pitch), 2)}°`,
       document.createElement("br"),
-      `중력 부호 ${sign > 0 ? "+" : "−"}${bias.at ? `, ${new Date(bias.at).toLocaleString("ko-KR")}` : ""}`,
+      `중력 부호 ${sign > 0 ? "+" : "−"}${bias.at ? `, ${new Date(bias.at).toLocaleString("ko-KR")}` : ""}${bias.fromPreset ? " (현장 설정 파일에서 불러옴)" : ""}`,
       document.createElement("br"),
       ref == null ? "기준 자세: 아직 안 잼(기본 통과 구간 사용)" : `기준 자세 θ ${fmt(rad2deg(ref), 1)}°, 통과 구간 ${fmt(rad2deg(ctx.state.cfg.minLean), 1)}° ~ ${fmt(rad2deg(ctx.state.cfg.maxLean), 1)}°`,
     );

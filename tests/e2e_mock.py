@@ -47,17 +47,20 @@ MOCK = r"""
     }));
   }, 16);
   const watchers = new Map(); let wid = 1;
+  const fix = () => {
+    const m = window.__mock;
+    const j = () => (Math.random() - 0.5) * 2 * 0.000004;
+    return { coords: { latitude: m.lat + j(), longitude: m.lon + j(), accuracy: m.acc }, timestamp: Date.now() };
+  };
+  // stingy: 가만히 있는 iOS처럼 watch 콜백을 안 보낸다. 강제 요청(getCurrentPosition)에는 응답한다
   navigator.geolocation.watchPosition = (ok) => {
     const id = wid++;
-    const tick = () => {
-      const m = window.__mock;
-      const j = () => (Math.random() - 0.5) * 2 * 0.000004;
-      ok({ coords: { latitude: m.lat + j(), longitude: m.lon + j(), accuracy: m.acc }, timestamp: Date.now() });
-    };
+    const tick = () => { if (!window.__mock.stingy) ok(fix()); };
     tick();
     watchers.set(id, setInterval(tick, 1000));
     return id;
   };
+  navigator.geolocation.getCurrentPosition = (ok) => { window.__mock.freshCalls = (window.__mock.freshCalls || 0) + 1; setTimeout(() => ok(fix()), 600); };
   navigator.geolocation.clearWatch = (id) => clearInterval(watchers.get(id));
 })();
 """.replace("%CONV%", CONV).replace("%LAT0%", str(LAT0)).replace("%LON0%", str(LON0)).replace("%MOUNT%", "true" if MODE == "handlebar" else "false")
@@ -134,7 +137,13 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('#calRefText').textContent.includes('저장했습니다')", timeout=15000)
         R["calib_ref"] = page.inner_text("#calRefText")
     else:
-        # ---- 거치대: 평지·스탠드·핸들 편 상태로 기준 자세 한 번 ----
+        # ---- 거치대: 0°로 나오면 저장하지 않는다(현장에서 0.0°가 저장된 적 있음) ----
+        place(page, 0.03)
+        page.click("#btnCalMount")
+        page.wait_for_function("document.querySelector('#calMountText').textContent.includes('거의 똑바로')", timeout=15000)
+        R["calib_zero"] = page.inner_text("#calMountText")
+        R["calib_zero_saved"] = page.evaluate("window.__pm.state.cfg.mountFrame != null")
+        # ---- 평지·스탠드로 기준 자세 한 번 ----
         place(page, PHI)
         page.click("#btnCalMount")
         page.wait_for_function("document.querySelector('#calMountText').textContent.includes('저장했습니다')", timeout=15000)
@@ -211,19 +220,29 @@ with sync_playwright() as pw:
     page.evaluate("window.scrollTo(0,0)")
     page.screenshot(path=str(OUT / "04_S1_pass.png"))
 
+    # ---- 정지한 iOS처럼 watch가 위치를 안 줄 때: 강제 요청으로 채워서 통과해야 한다 ----
+    mock(page, stingy=True, freshCalls=0)
+    page.evaluate("window.__pm.location.fixes = []")
+    t0 = time.time()
+    R["S1_stingy"] = measure(page, PHI, n_logs=3)
+    R["S1_stingy_seconds"] = round(time.time() - t0, 1)
+    R["S1_stingy_fresh_calls"] = page.evaluate("window.__mock.freshCalls")
+    R["S1_stingy_loc"] = page.inner_text("#checkList li:has(.name:text('위치'))")
+    mock(page, stingy=False)
+
     # ---- S2 경사 ----
-    R["S2"] = measure(page, 3.0, n_logs=3)
+    R["S2"] = measure(page, 3.0, n_logs=4)
     R["S2_msg"] = page.inner_text("#decisionMsg")
 
     # ---- S4 넘어짐 ----
-    R["S4"] = measure(page, 85.0, n_logs=4)
+    R["S4"] = measure(page, 85.0, n_logs=5)
     R["S4_msg"] = page.inner_text("#decisionMsg")
     page.evaluate("window.scrollTo(0,0)")
     page.screenshot(path=str(OUT / "05_S4_fallen.png"))
 
     # ---- S6 흔들림 + 경사: 평균 16°에서 ±6° (통과 구간 5°~19°) ----
     t0 = time.time()
-    R["S6"] = measure(page, 16.0, n_logs=5, sway=6.0)
+    R["S6"] = measure(page, 16.0, n_logs=6, sway=6.0)
     R["S6_seconds"] = round(time.time() - t0, 1)
     R["S6_msg"] = page.inner_text("#decisionMsg")
     R["S6_sway_row"] = page.inner_text("#checkList li:has(.name:text('흔들림'))")
@@ -231,7 +250,7 @@ with sync_playwright() as pw:
 
     # ---- S5 경계 → 사진 폴백 ----
     move_to(page, 10)  # 20 m 구역의 동쪽 경계선 위
-    R["S5"] = measure(page, PHI, n_logs=6)
+    R["S5"] = measure(page, PHI, n_logs=7)
     img = OUT / "fake_photo.png"
     from PIL import Image, ImageDraw
     im = Image.new("RGB", (1200, 900), (200, 210, 205)); ImageDraw.Draw(im).rectangle([400, 200, 800, 700], fill=(40, 60, 80)); im.save(img)
@@ -251,6 +270,66 @@ with sync_playwright() as pw:
     page.evaluate("window.scrollTo(0,0)")
     page.screenshot(path=str(OUT / "09_log_map.png"))
 
+    # ---- 기본 구역 파일: 다시 불러오기는 기본 구역만 갈아 끼우고, 두 번 눌러도 늘지 않는다 ----
+    far = 1000 / 111320
+    PRESET = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"kind": "allowed", "name": "프리셋 시험"},
+              "geometry": {"type": "Polygon", "coordinates": [[[LON0, LAT0 + far], [LON0 + 0.0003, LAT0 + far], [LON0 + 0.0003, LAT0 + far + 0.0003], [LON0, LAT0 + far]]]}}]}
+    ctx.route("**/data/zones.geojson", lambda r: r.fulfill(status=200, content_type="application/geo+json", body=json.dumps(PRESET)))
+    n0 = page.evaluate("window.__pm.state.zones.length")
+    page.click("#btnZonesPreset"); page.wait_for_timeout(600)
+    page.click("#btnZonesPreset"); page.wait_for_timeout(600)
+    R["preset_added"] = page.evaluate("window.__pm.state.zones.length") - n0
+    R["preset_list"] = page.inner_text("#zoneList li:last-child")
+
+    # ---- 현장 설정 파일 내보내기: 현장에서 바꾼 설정 하나 + 메모 ----
+    page.click('.tab[data-tab="settings"]')
+    page.wait_for_timeout(300)
+    page.fill("#set-minFixCount", "1")
+    page.click("#btnSaveSettings")
+    page.fill("#presetNote", "모의 폰, 거치대")
+    with page.expect_download() as dl:
+        page.click("#btnPresetExport")
+    R["preset_filename"] = dl.value.suggested_filename
+    preset_path = OUT / "preset.json"; dl.value.save_as(str(preset_path))
+    preset_body = preset_path.read_text(encoding="utf-8")
+    pj = json.loads(preset_body)
+    R["preset_file"] = {"settings": pj["settings"], "summary": pj["summary"], "note": pj["note"]}
+    page.evaluate("window.scrollTo(0,0)")
+    page.screenshot(path=str(OUT / "10_settings_preset.png"))
+
+    # ---- 처음 여는 기기: 구역과 설정은 자동, 보정은 버튼으로 ----
+    ctx2 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="ko-KR")
+    ctx2.add_init_script(MOCK)
+    ctx2.route("**/data/zones.geojson", lambda r: r.fulfill(status=200, content_type="application/geo+json", body=json.dumps(PRESET)))
+    ctx2.route("**/data/preset.json", lambda r: r.fulfill(status=200, content_type="application/json", body=preset_body))
+    p2 = ctx2.new_page(); p2.goto(BASE); p2.wait_for_timeout(1200)
+    R["preset_auto"] = p2.evaluate("window.__pm.state.zones.map(z => z.name + (z.preset ? ' (기본)' : ''))")
+    R["preset_auto_settings"] = p2.evaluate("({minFixCount: window.__pm.state.cfg.minFixCount, calibrated: window.__pm.isCalibrated()})")
+    p2.on("dialog", lambda d: d.accept())
+    p2.click('.tab[data-tab="settings"]')
+    p2.click("#btnPresetCalib")
+    p2.wait_for_function("document.querySelector('#presetInfo').textContent.includes('보정값을 불러왔습니다')", timeout=8000)
+    R["preset_calib_info"] = p2.inner_text("#presetInfo")
+    R["preset_calib_chip"] = p2.inner_text("#chipCalib")
+    p2.click("#btnSensorsOn")
+    p2.evaluate("(kw) => Object.assign(window.__mock, kw)", {"roll": PHI + BIAS_ROLL, "pitch": BIAS_PITCH, "moving": False})
+    p2.wait_for_timeout(1200)
+    # 같은 모의 폰이니 원래 기기에서 잰 기준 θ와 같게 읽혀야 한다
+    R["preset_live_theta"] = p2.evaluate("Math.round(window.__pm.rad2deg(window.__pm.liveTilt().pose.lean) * 10) / 10")
+    p2.click('.tab[data-tab="calib"]')
+    R["preset_calib_state"] = p2.inner_text("#calibState")
+    ctx2.close()
+
+    # 파일이 없으면 조용히 기본값
+    ctx3 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, locale="ko-KR")
+    ctx3.add_init_script(MOCK)
+    ctx3.route("**/data/preset.json", lambda r: r.fulfill(status=404, body="not found"))
+    p3 = ctx3.new_page(); p3.goto(BASE); p3.wait_for_timeout(1000)
+    p3.click('.tab[data-tab="settings"]')
+    p3.click("#btnPresetSettings"); p3.wait_for_timeout(500)
+    R["preset_missing_info"] = p3.inner_text("#presetInfo")
+    ctx3.close()
+
     # ---- 기록·CSV ----
     page.click('.tab[data-tab="logs"]')
     page.wait_for_timeout(300)
@@ -262,7 +341,8 @@ with sync_playwright() as pw:
     R["csv_has_photo_col"] = "hasPhoto" in head[0]
     R["csv_rows"] = len(head) - 1
 
-    R["errors"] = [e for e in errors if "ERR_TUNNEL" not in e and "favicon" not in e]
+    # data/preset.json이 저장소에 없으면 처음 열 때 404가 콘솔에 한 줄 찍힌다. 앱은 기본값으로 시작하니 정상
+    R["errors"] = [e for e in errors if "ERR_TUNNEL" not in e and "favicon" not in e and "404" not in e]
     browser.close()
 
 print(json.dumps(R, ensure_ascii=False, indent=1))

@@ -1,6 +1,6 @@
 import { LocalProjection, estimatePosition, squareAround } from "../core/geo.js";
 import * as store from "../storage.js";
-import { $, h, fmt, toast, download, stamp, DECISION_TEXT } from "./util.js";
+import { $, h, fmt, toast, download, DECISION_TEXT } from "./util.js";
 
 const COLOR = { allowed: "#1B7F45", forbidden: "#BF2E25" };
 const DECISION_COLOR = { returnWithoutPhoto: "#1B7F45", requirePhoto: "#A86A00", reject: "#BF2E25" };
@@ -247,7 +247,8 @@ export function initZones(ctx) {
   });
 
   $("#btnZonesExport").addEventListener("click", () => {
-    download(`zones-${stamp()}.geojson`, JSON.stringify(zonesToGeoJSON(ctx.state.zones), null, 1), "application/geo+json");
+    // 이름을 고정해 둬야 저장소 data 폴더에 올릴 때 이름을 바꾸지 않아도 된다
+    download("zones.geojson", JSON.stringify(zonesToGeoJSON(ctx.state.zones), null, 1), "application/geo+json");
   });
 
   $("#zonesImport").addEventListener("change", async (e) => {

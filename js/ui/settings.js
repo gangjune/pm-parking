@@ -1,7 +1,10 @@
 import { deg2rad, rad2deg } from "../core/math.js";
 import { defaultConfig, applyGeometry } from "../core/config.js";
+import { makePreset, parsePreset, applyPresetSettings, applyPresetCalibration } from "../core/preset.js";
 import * as store from "../storage.js";
-import { $, h, fmt, toast } from "./util.js";
+import { $, h, fmt, toast, download } from "./util.js";
+
+const PRESET_URL = "data/preset.json";
 
 const num = (key, label, unit, hint, { toUI = (v) => v, fromUI = (v) => v, step = "any" } = {}) => ({ key, label, unit, hint, type: "number", toUI, fromUI, step });
 const deg = (key, label, hint) => num(key, label, "°", hint, { toUI: rad2deg, fromUI: deg2rad, step: "0.1" });
@@ -181,6 +184,99 @@ export function initSettings(ctx) {
     render();
     toast("기본값으로 되돌렸습니다.");
   });
+
+  // ---- 현장 설정 파일 ----
+  async function fetchPreset() {
+    // GitHub Pages 캐시(10분쯤) 때문에 막 올린 파일을 못 받는 일이 없게 재검증을 강제한다
+    const res = await fetch(PRESET_URL, { cache: "no-cache" });
+    if (res.status === 404) throw new Error("저장소에 data/preset.json이 없습니다.");
+    if (!res.ok) throw new Error(`현장 설정 파일을 받지 못했습니다(HTTP ${res.status}).`);
+    let obj;
+    try {
+      obj = await res.json();
+    } catch {
+      throw new Error("data/preset.json을 읽지 못했습니다. 앱에서 내보낸 파일인지 확인하세요.");
+    }
+    return parsePreset(obj);
+  }
+
+  const describe = (p) => {
+    const when = p.savedAt ? new Date(p.savedAt).toLocaleString("ko-KR") : "저장 시각 없음";
+    const n = Object.keys(p.settings).length;
+    return `${when} 파일${p.note ? `(${p.note})` : ""}, 바꾼 설정 ${n}개${p.calibration ? ", 보정값 있음" : ", 보정값 없음"}`;
+  };
+
+  function useSettings(p) {
+    ctx.state.cfg = applyPresetSettings(ctx.state.cfg, p.settings);
+    store.saveConfig(ctx.state.cfg);
+    ctx.emit("config-changed");
+    render();
+  }
+
+  function useCalibration(p) {
+    const r = applyPresetCalibration(ctx.state.cfg, p.calibration);
+    ctx.state.cfg = r.cfg;
+    store.saveConfig(r.cfg);
+    // 거치대 파일엔 발판 오프셋이 없다. 이 기기에 있던 발판 보정은 지우지 않고 둔다
+    if (r.bias) {
+      ctx.state.bias = r.bias;
+      store.saveBias(r.bias);
+    }
+    ctx.state.sign = r.sign;
+    store.saveSign(r.sign);
+    ctx.emit("config-changed");
+    ctx.emit("calib-changed");
+    render();
+  }
+
+  $("#btnPresetExport").addEventListener("click", () => {
+    const preset = makePreset(ctx.state.cfg, ctx.state.bias, ctx.state.sign, $("#presetNote").value.trim());
+    // 이름을 고정해 둬야 저장소에 올릴 때 이름을 바꾸지 않아도 된다
+    download("preset.json", JSON.stringify(preset, null, 1));
+    $("#presetInfo").textContent = ctx.isCalibrated()
+      ? "preset.json을 받았습니다. 저장소의 data 폴더에 올리세요."
+      : "preset.json을 받았습니다. 아직 보정 전이라 보정값은 불러와도 쓸 수 없습니다.";
+  });
+
+  $("#btnPresetSettings").addEventListener("click", async () => {
+    try {
+      const p = await fetchPreset();
+      useSettings(p);
+      $("#presetInfo").textContent = `설정을 불러왔습니다. ${describe(p)}`;
+      toast("현장 설정을 불러왔습니다.");
+    } catch (e) {
+      $("#presetInfo").textContent = e.message;
+    }
+  });
+
+  $("#btnPresetCalib").addEventListener("click", async () => {
+    try {
+      const p = await fetchPreset();
+      if (!p.calibration) {
+        $("#presetInfo").textContent = `파일에 쓸 수 있는 보정값이 없습니다. ${describe(p)}`;
+        return;
+      }
+      if (!confirm("파일을 만든 휴대폰을 같은 거치대 위치에 꽂았을 때만 맞는 값입니다. 이 기기의 보정값을 덮어쓸까요?")) return;
+      useSettings(p);
+      useCalibration(p);
+      $("#presetInfo").textContent = `설정과 보정값을 불러왔습니다. ${describe(p)}. 킥보드를 세워 두고 판정 탭 미리보기의 θ가 기준과 비슷한지 한 번 확인하세요.`;
+      toast("현장 설정과 보정값을 불러왔습니다.");
+    } catch (e) {
+      $("#presetInfo").textContent = e.message;
+    }
+  });
+
+  // 처음 여는 기기는 설정만 자동으로. 보정값은 휴대폰마다 달라서 사람이 골라야 한다
+  if (!store.hasStoredConfig()) {
+    fetchPreset()
+      .then((p) => {
+        if (!Object.keys(p.settings).length) return;
+        useSettings(p);
+        $("#presetInfo").textContent = `처음 열어서 현장 설정을 자동으로 넣었습니다. ${describe(p)}`;
+        toast("현장 설정 파일을 불러왔습니다. 보정은 따로 해야 합니다.", 4000);
+      })
+      .catch(() => { /* 파일이 없으면 기본값으로 시작 */ });
+  }
 
   render();
   return render;

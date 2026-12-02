@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { deg2rad, rad2deg } from "../js/core/math.js";
 import { LocalProjection, estimatePosition, zoneProbability, squareAround } from "../js/core/geo.js";
 import { phoneTilt, biasFromReversal, scooterPose, Geometry, mountFrameFrom, frameOf, DECK_FRAME } from "../js/core/tilt.js";
-import { defaultConfig, applyGeometry } from "../js/core/config.js";
+import { defaultConfig, applyGeometry, referenceProblem, MIN_REFERENCE_LEAN } from "../js/core/config.js";
+import { LocationSensor } from "../js/sensors/location.js";
+import { makePreset, parsePreset, applyPresetSettings, applyPresetCalibration } from "../js/core/preset.js";
 import { evaluate } from "../js/core/judge.js";
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ""} ${a} vs ${b} (tol ${tol})`);
@@ -173,7 +175,7 @@ test("금지구역 한가운데 → 사진", () => {
 
 test("fix 부족 → 사진", () => {
   const i = input();
-  i.fixes = i.fixes.slice(0, 2);
+  i.fixes = i.fixes.slice(0, cfg.minFixCount - 1);
   assert.equal(evaluate(i, cfg, ZERO).decision, "requirePhoto");
 });
 
@@ -408,4 +410,64 @@ test("거치대 보정 전이면 세로 임시 축으로 읽고 결과는 사진
   const axes = mountAxes(5); // 거의 세운 휴대폰
   const r = evaluate({ ...input(), calibrated: false, motion: input({ leanDeg: 9 }).motion.map((s) => ({ ...s, gravity: mountGravity(9, 0, axes) })) }, c, ZERO);
   assert.equal(r.decision, "requirePhoto");
+});
+
+test("기준 θ 검사: 0° 근처·음수·과대는 막고 보통 스탠드 각은 통과", () => {
+  // 현장에서 0.0°가 그대로 저장돼 통과 구간이 2~10°로 잡힌 적이 있다
+  assert.match(referenceProblem(deg2rad(0.03), "handlebar", deg2rad(25)), /거의 똑바로/);
+  assert.match(referenceProblem(deg2rad(1.9), "deck"), /거의 똑바로/);
+  assert.match(referenceProblem(deg2rad(-6), "handlebar", deg2rad(25)), /스탠드 반대쪽/);
+  assert.match(referenceProblem(deg2rad(30), "handlebar", deg2rad(25)), /너무 큽니다/);
+  assert.match(referenceProblem(NaN, "deck"), /읽지 못했/);
+  assert.equal(referenceProblem(deg2rad(10.9), "handlebar", deg2rad(25)), null);
+  assert.equal(referenceProblem(MIN_REFERENCE_LEAN, "deck"), null);
+  // 하한 바닥값과 같은 상수를 쓴다
+  const cfg = applyReference(defaultConfig(), deg2rad(3));
+  near(cfg.minLean, MIN_REFERENCE_LEAN, 1e-12);
+});
+
+test("위치 수집: watch와 강제 요청이 같은 위치를 주면 한 번만 센다", () => {
+  const loc = new LocationSensor();
+  const pos = (lat, ts) => ({ coords: { latitude: lat, longitude: 126.653, accuracy: 9 }, timestamp: ts });
+  loc.add(pos(37.45, 1000));
+  loc.add(pos(37.45, 1000)); // 같은 CLLocation이 두 경로로 들어온 경우
+  loc.add(pos(37.45, 2000)); // 같은 자리라도 새로 잰 위치는 센다
+  loc.add(pos(37.45001, 2000));
+  assert.equal(loc.recent(10).length, 3);
+});
+
+test("현장 설정 파일: 바꾼 설정만 담고, 다른 기기에선 설정과 보정을 따로 적용", () => {
+  const frame = mountFrameFrom({ x: 0.15, y: -0.6, z: -0.78 });
+  const field = applyReference({ ...defaultConfig(), minFixCount: 1, locationWindow: 15, refLowerMargin: deg2rad(5), refUpperMargin: deg2rad(12),
+    mountFrame: { ...frame, at: 1 } }, deg2rad(10.9));
+  const file = JSON.parse(JSON.stringify(makePreset(field, null, -1, "아이폰, 핸들 꺾음", Date.UTC(2026, 11, 1, 8, 5))));
+  assert.deepEqual(Object.keys(file.settings).sort(), ["locationWindow", "minFixCount", "refLowerMargin", "refUpperMargin"]);
+  assert.equal(file.summary.referenceLeanDeg, 10.9);
+  assert.deepEqual(file.summary.passBandDeg, [5.9, 22.9]);
+
+  const p = parsePreset(file);
+  assert.ok(p.calibration);
+  // 다른 기기(기준 θ 9°, 기본 여유)에 설정만: 여유각이 바뀌었으니 그 기기 기준으로 구간을 다시 잡는다
+  const other = applyReference(defaultConfig(), deg2rad(9));
+  const s1 = applyPresetSettings(other, p.settings);
+  assert.equal(s1.minFixCount, 1);
+  near(rad2deg(s1.minLean), 4, 1e-9);
+  near(rad2deg(s1.maxLean), 21, 1e-9);
+  assert.equal(s1.mountFrame, null); // 보정값은 안 따라온다
+
+  // 보정까지: 파일을 만든 기기의 구간과 축을 그대로
+  const r = applyPresetCalibration(s1, p.calibration);
+  near(rad2deg(r.cfg.minLean), 5.9, 1e-9);
+  near(rad2deg(r.cfg.maxLean), 22.9, 1e-9);
+  assert.equal(r.cfg.mountFrame.fromPreset, true);
+  assert.equal(r.sign, -1);
+  assert.equal(r.bias, null);
+});
+
+test("현장 설정 파일 검사: 형식이 틀리거나 이상한 값은 버린다", () => {
+  assert.throws(() => parsePreset({ hello: 1 }), /형식/);
+  const p = parsePreset({ version: 1, settings: { minFixCount: "3", nope: 1, mountFrame: {}, locationWindow: 12, geometry: null },
+    calibration: { phoneMount: "handlebar", mountFrame: null, minLean: 0.1, maxLean: 0.3, sign: 1 } });
+  assert.deepEqual(p.settings, { locationWindow: 12, geometry: null });
+  assert.equal(p.calibration, null); // 거치대인데 축이 없으면 보정값으로 못 쓴다
 });

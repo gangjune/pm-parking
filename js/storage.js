@@ -31,6 +31,14 @@ function write(key, value) {
 export const loadConfig = () => ({ ...defaultConfig(), ...read(K.config, {}) });
 export const saveConfig = (c) => write(K.config, c);
 export const resetConfig = () => localStorage.removeItem(K.config);
+/** 처음 여는 기기에만 현장 설정 파일을 자동으로 넣으려고 쓴다 */
+export function hasStoredConfig() {
+  try {
+    return localStorage.getItem(K.config) !== null;
+  } catch {
+    return true;
+  }
+}
 
 export const loadBias = () => read(K.bias, null);
 export const saveBias = (b) => write(K.bias, b);

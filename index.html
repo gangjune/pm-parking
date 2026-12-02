@@ -206,6 +206,22 @@
 
     <!-- 설정 -->
     <section class="panel" id="tab-settings" role="tabpanel" hidden>
+      <div class="settings">
+        <fieldset id="presetBox">
+          <legend>현장 설정 파일</legend>
+          <p class="small muted">현장에서 맞춘 설정과 보정값을 파일로 내보내 저장소의 data/preset.json에 올려 두면, 다른 기기나 홈 화면 앱에서 불러올 수 있습니다. 처음 여는 기기에는 설정만 자동으로 들어갑니다.</p>
+          <label class="field"><span>메모(파일에 같이 저장)</span><input type="text" id="presetNote" placeholder="예: 아이폰 13, 핸들 끝까지 꺾음, 인하대 정문 앞" /></label>
+          <div class="tool-row">
+            <button class="btn" id="btnPresetExport" type="button">지금 설정 내보내기</button>
+          </div>
+          <div class="tool-row">
+            <button class="btn" id="btnPresetSettings" type="button">설정만 불러오기</button>
+            <button class="btn btn-ghost" id="btnPresetCalib" type="button">보정값까지 불러오기</button>
+          </div>
+          <p class="small muted">보정값은 파일을 만든 휴대폰을 같은 거치대 위치에 꽂았을 때만 맞습니다. 다른 휴대폰이면 설정만 불러오고 보정 탭에서 기준 자세를 새로 저장하세요.</p>
+          <p class="small" id="presetInfo"></p>
+        </fieldset>
+      </div>
       <form id="settingsForm" class="settings"></form>
       <div class="tool-row sticky-actions">
         <button class="btn btn-primary" id="btnSaveSettings" type="button">설정 저장</button>
